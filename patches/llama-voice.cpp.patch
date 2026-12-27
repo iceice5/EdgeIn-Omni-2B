@@ -1,0 +1,237 @@
+diff --git a/include/llama_voice/web_ui.hpp b/include/llama_voice/web_ui.hpp
+index 1f6e46f..ef43722 100644
+--- a/include/llama_voice/web_ui.hpp
++++ b/include/llama_voice/web_ui.hpp
+@@ -766,8 +766,8 @@ audio{width:100%;margin-top:10px}
+           <div>
+             <label for="dxMicSrc">Microphone</label>
+             <select id="dxMicSrc">
++              <option value="browser" selected>Browser Mic (headset / laptop)</option>
+               <option value="tap">Room ReSpeaker Mic (live tap)</option>
+-              <option value="browser">Browser Mic (headset / laptop)</option>
+             </select>
+           </div>
+         </div>
+@@ -786,7 +786,7 @@ audio{width:100%;margin-top:10px}
+           <button class="sec fit" id="dxBtnStop" disabled>Stop Speaking</button>
+           <button class="sec fit" id="dxBtnClear">Clear Chat</button>
+           <label class="fit" style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:12px" title="Blocks open-air speaker echo from interrupting AI; uses your enrolled voiceprint for barge-in">
+-            <input type="checkbox" id="dxEchoGuard" checked style="width:auto"> Room Speaker Echo Guard
++            <input type="checkbox" id="dxEchoGuard" style="width:auto"> Room Speaker Echo Guard
+           </label>
+           <span class="pill" id="dxTickPill">Tick: -- ms</span>
+           <span class="pill" id="dxDecPill">Decision: --</span>
+@@ -2369,7 +2369,7 @@ audio{width:100%;margin-top:10px}
+     playCtx: null, nextPlay: 0, activeSrcs: [], curGen: 0, playing: false,
+     youHist: new Array(44).fill(0), aiHist: new Array(44).fill(0),
+     msgEls: new Map(), sendBuf: new Int16Array(0), playTimer: null,
+-    brainTouched: false, progressGen: 0
++    brainTouched: false, progressGen: 0, micTap: false
+   };
+   function dxNote(m) { const el = $('dxNote'); if (el) el.textContent = m; }
+   function dxDrawWave(cvId, hist, colorA, colorB) {
+@@ -2499,11 +2499,13 @@ audio{width:100%;margin-top:10px}
+             $('dxBrain').value = m.agent ? 'auto' : 'edgein';
+             dxSendCfg();
+           }
++          DX.micTap = !!m.mic_tap;
+           if (m.mic_tap) {
+             $('dxMicSrc').value = 'tap';
+             $('dxEchoGuard').checked = true;
+           } else {
+             $('dxMicSrc').value = 'browser';
++            $('dxEchoGuard').checked = false;
+           }
+           const extras = [m.dpdfnet ? 'DPDFNet denoise' : '', m.owner_barge_in ? 'owner-verified barge-in' : ''].filter(Boolean).join(' + ');
+           const brains = [m.agent ? 'Jarvis Agent (Web Search + Home + Memory)' : '', m.llm ? 'Qwen4-35B' : ''].filter(Boolean).join(' + ');
+@@ -2559,7 +2561,8 @@ audio{width:100%;margin-top:10px}
+       const ws = await dxEnsureWs();
+       if (!DX.playCtx) DX.playCtx = new (window.AudioContext || window.webkitAudioContext)();
+       if (DX.playCtx.state === 'suspended') await DX.playCtx.resume();
+-      const srcMode = $('dxMicSrc').value;
++      let srcMode = $('dxMicSrc').value;
++      if (srcMode === 'tap' && !DX.micTap) srcMode = 'browser';
+       if (srcMode === 'tap') {
+         DX.callOn = true;
+         ws.send(JSON.stringify({ type: 'mic.start', source: 'tap' }));
+diff --git a/src/models/edgein_omni.cpp b/src/models/edgein_omni.cpp
+index e2212e5..0e672f8 100644
+--- a/src/models/edgein_omni.cpp
++++ b/src/models/edgein_omni.cpp
+@@ -8,6 +8,9 @@
+ #include "ggml-cpu.h"
+ #include "gguf.h"
+ 
++#ifdef LLAMA_VOICE_USE_CUDA
++#include "ggml-cuda.h"
++#endif
+ #if defined(LLAMA_VOICE_USE_VULKAN) || defined(GGML_USE_VULKAN)
+ #include "ggml-vulkan.h"
+ #endif
+@@ -85,6 +88,20 @@ ggml_backend_t init_edgein_backend(const EdgeInLoadOptions & opts, bool & owns_b
+         bname = ggml_backend_name(b);
+         return b;
+     }
++#ifdef LLAMA_VOICE_USE_CUDA
++    if (opts.use_vulkan) {
++        try {
++            if (ggml_backend_cuda_get_device_count() > opts.gpu_device) {
++                ggml_backend_t cu = ggml_backend_cuda_init(static_cast<size_t>(std::max(0, opts.gpu_device)));
++                if (cu) {
++                    owns_backend = true;
++                    bname = ggml_backend_name(cu);
++                    return cu;
++                }
++            }
++        } catch (...) {}
++    }
++#endif
+ #if defined(LLAMA_VOICE_USE_VULKAN) || defined(GGML_USE_VULKAN)
+     if (opts.use_vulkan && ggml_backend_vk_get_device_count() > 0) {
+         const int dev = std::clamp(opts.gpu_device, 0, static_cast<int>(ggml_backend_vk_get_device_count()) - 1);
+diff --git a/src/server/main.cpp b/src/server/main.cpp
+index 79722b4..7d8a385 100644
+--- a/src/server/main.cpp
++++ b/src/server/main.cpp
+@@ -10112,14 +10112,14 @@ void handle_edgein_duplex_websocket(
+     std::mutex cfg_mu;
+     std::string cfg_voice = "edgein";
+     std::string cfg_brain = agent_avail ? "auto" : "edgein";
+-    std::string cfg_sys_prompt = "You are a natural, concise voice assistant in a live two-way spoken conversation. Reply in 1 to 2 crisp spoken sentences without markdown or bullet lists.";
++    std::string cfg_sys_prompt = "You are a natural, concise voice assistant in a live two-way spoken conversation. Always reply in the same language the user speaks. Reply in 1 to 2 crisp spoken sentences without markdown or bullet lists.";
+     std::vector<llama_voice::ChatMessage> chat_history;
+     std::atomic<uint64_t> agent_conv_epoch{0};
+ 
+     auto is_meaningful_transcript = [](const std::string & s) -> bool {
+         int alnum = 0;
+         for (unsigned char c : s) {
+-            if (std::isalnum(c)) ++alnum;
++            if (std::isalnum(c) || c >= 0x80) ++alnum;
+         }
+         return alnum >= 2;
+     };
+@@ -10200,6 +10200,8 @@ void handle_edgein_duplex_websocket(
+             std::string user_text = txt_in;
+             std::string reply_text;
+             double ttfa_ms = 0.0;
++            int    gen_tokens = 0;
++            double gen_decode_ms = 0.0;
+             bool emitted_audio = false;
+ 
+             auto emit_chunk = [&](std::span<const float> ch, uint32_t sr) -> bool {
+@@ -10235,9 +10237,33 @@ void handle_edgein_duplex_websocket(
+                     (void) send_json("{\"type\":\"turn.user\",\"gen_id\":" + std::to_string(gid) +
+                                      ",\"text\":\"" + json_escape(user_text) + "\"}");
+                 } else {
+-                    char ubuf[128];
+-                    std::snprintf(ubuf, sizeof(ubuf), "(voice turn, %.1fs)", static_cast<double>(utt.size()) / 16000.0);
+-                    user_text = ubuf;
++                    // Transcribe the user's voice turn so the Web UI can display what they said.
++                    std::string asr_text;
++                    {
++                        llama_voice::EdgeInGenOptions aopts;
++                        aopts.max_new_tokens    = 96;
++                        aopts.temperature       = 0.0f;
++                        aopts.synthesize_speech = false;
++                        llama_voice::EdgeInGenResult asr;
++                        {
++                            std::lock_guard<std::mutex> lk(state.edgein_mu);
++                            if (!cancel_gen.load()) {
++                                asr = state.edgein.generate_from_audio(
++                                    utt,
++                                    "Transcribe the speech verbatim in the speaker's original language (Chinese or English). Do not translate. If there are no clear spoken words, output nothing.",
++                                    aopts);
++                            }
++                        }
++                        asr_text = llama_voice::VoiceDirectives::trim(asr.text);
++                    }
++                    if (cancel_gen.load()) { gen_active.store(false); return; }
++                    if (is_meaningful_transcript(asr_text)) {
++                        user_text = asr_text;
++                    } else {
++                        char ubuf[128];
++                        std::snprintf(ubuf, sizeof(ubuf), "(voice turn, %.1fs)", static_cast<double>(utt.size()) / 16000.0);
++                        user_text = ubuf;
++                    }
+                     (void) send_json("{\"type\":\"turn.user\",\"gen_id\":" + std::to_string(gid) +
+                                      ",\"text\":\"" + json_escape(user_text) + "\"}");
+                 }
+@@ -10255,6 +10281,8 @@ void handle_edgein_duplex_websocket(
+                     }
+                 }
+                 reply_text = r.text;
++                gen_tokens = static_cast<int>(r.token_ids.size());
++                gen_decode_ms = r.decode_ms;
+                 if (r.ttfa_ms > 0.0) ttfa_ms = r.ttfa_ms;
+             } else {
+                 // Path 2: Hybrid / Auto Full-Duplex (EdgeIn English ASR -> Auto/EdgeIn/Agent/LLM -> EdgeIn or Fast Custom Voice)
+@@ -10269,7 +10297,7 @@ void handle_edgein_duplex_websocket(
+                         if (!cancel_gen.load()) {
+                             asr = state.edgein.generate_from_audio(
+                                 utt,
+-                                "Transcribe the English speech verbatim. If there are no clear spoken English words, output nothing.",
++                                "Transcribe the speech verbatim in the speaker's original language (Chinese or English). Do not translate. If there are no clear spoken words, output nothing.",
+                                 aopts);
+                         }
+                     }
+@@ -10460,13 +10488,18 @@ void handle_edgein_duplex_websocket(
+                 }
+                 const double tot_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_turn0).count();
+                 const std::string brain_tag = (brain == "auto") ? (eff_brain + " (auto)") : eff_brain;
++                const double tok_s = (gen_decode_ms > 0.0 && gen_tokens > 0)
++                    ? (static_cast<double>(gen_tokens) * 1000.0 / gen_decode_ms) : 0.0;
+                 std::ostringstream ds;
+                 ds << "{\"type\":\"turn.assistant.done\",\"gen_id\":" << gid
+                    << ",\"text\":\"" << json_escape(reply_text)
+                    << "\",\"voice\":\"" << json_escape(voice)
+                    << "\",\"brain\":\"" << json_escape(brain_tag)
+                    << "\",\"ttfa_ms\":" << ttfa_ms
+-                   << ",\"total_ms\":" << tot_ms << "}";
++                   << ",\"total_ms\":" << tot_ms
++                   << ",\"tokens\":" << gen_tokens
++                   << ",\"decode_ms\":" << gen_decode_ms
++                   << ",\"tok_s\":" << tok_s << "}";
+                 (void) send_json(ds.str());
+             }
+             gen_active.store(false);
+@@ -10576,8 +10609,8 @@ void handle_edgein_duplex_websocket(
+         std::unique_lock<std::mutex> elk(state.edgein_mu, std::try_to_lock);
+         if (!elk.owns_lock()) {
+             // Only use raw RMS barge-in in headphone mode (echo_guard=false); open-air speaker waits for owner check!
+-            if (playing && !echo_guard && rms > 0.045f) {
+-                if (++busy_loud_streak >= 3) {
++            if (playing && !echo_guard && rms > 0.015f) {
++                if (++busy_loud_streak >= 2) {
+                     busy_loud_streak = 0;
+                     stop_active_turn("barge_in");
+                     speech_active = true;
+@@ -10621,10 +10654,15 @@ void handle_edgein_duplex_websocket(
+                 (void) send_json("{\"type\":\"duplex.decision\",\"action\":\"continue\",\"probs\":[0,1,0],\"head_ms\":0,\"reason\":\"backchannel ignored\"}");
+                 return;
+             }
++            // Headphone mode (echo_guard=false): sustained voice-level RMS is a valid barge-in even if the
++            // neural StateHead labels the frame as something other than speaking/interrupt.
++            if (!echo_guard && rms > 0.015f && st.probs[5] < 0.50f) ++busy_loud_streak;
++            else busy_loud_streak = 0;
++            const bool rms_barge_candidate = !echo_guard && busy_loud_streak >= 2;
+             // Active interruption candidate during playback -> verify with DecisionHead + Owner VoicePrint!
+-            if ((st.top_state == 4 || st.top_state == 1) && st.probs[5] < 0.35f && rms > 0.015f) {
++            if (((st.top_state == 4 || st.top_state == 1) && st.probs[5] < 0.35f && rms > 0.015f) || rms_barge_candidate) {
+                 ++interrupt_streak;
+-                if (st.top_state == 4 || interrupt_streak >= 2) {
++                if (st.top_state == 4 || interrupt_streak >= 2 || rms_barge_candidate) {
+                     if (echo_guard) {
+                         // Open-air room speaker guard: NEVER let AI's own voice coming out of Pebble X self-interrupt!
+                         if (!spk_avail) {
+@@ -10662,9 +10700,10 @@ void handle_edgein_duplex_websocket(
+                                   dec.action.c_str(), dec.probs[0], dec.probs[1], dec.probs[2], dec.head_ms,
+                                   echo_guard ? "owner barge-in verified" : "playback check");
+                     (void) send_json(dbuf);
+-                    if (dec.action == "yield") {
++                    if (dec.action == "yield" || rms_barge_candidate) {
+                         elk.unlock();
+                         interrupt_streak = 0;
++                        busy_loud_streak = 0;
+                         stop_active_turn("barge_in");
+                         speech_active = true;
+                         speech_ticks  = 2;

@@ -1,0 +1,23 @@
+# Model weights (download separately)
+/models/
+*.gguf
+
+# Upstream engine clone + local build outputs
+/llama-voice.cpp/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Logs / local test outputs
+*.log
+/output/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

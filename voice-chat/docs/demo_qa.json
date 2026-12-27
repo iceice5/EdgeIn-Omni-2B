@@ -1,0 +1,68 @@
+[
+  {
+    "question": "家里油锅起火了怎么办？",
+    "user": "家里油锅起火了怎么办？",
+    "tool_calls": [],
+    "assistant": "立即关闭火源并关闭燃气阀门，用锅盖盖住油锅隔绝氧气灭火，切勿用水泼洒。如果火势无法控制或油锅已干烧，请第一时间拨打 119 报警并撤离。",
+    "metrics": {
+      "type": "metrics",
+      "tokens": 47,
+      "decode_ms": 389.981,
+      "tok_s": 120.519,
+      "ttfa_ms": 60.3327,
+      "total_ms": 1751.33
+    }
+  },
+  {
+    "question": "北京今天天气怎么样？",
+    "user": "北京今天天气怎么样？",
+    "tool_calls": [
+      {
+        "name": "get_weather",
+        "arguments": {
+          "city": "北京"
+        },
+        "result": {
+          "city": "北京",
+          "region": "北京市, 中国",
+          "latitude": 39.9075,
+          "longitude": 116.39723,
+          "weather_code": 0,
+          "weather_zh": "晴",
+          "weather_en": "clear",
+          "temperature_c": -3.1,
+          "apparent_c": -7.8,
+          "humidity_pct": 26,
+          "wind_kmh": 5.8,
+          "today_max_c": -0.4,
+          "today_min_c": -11.1,
+          "rain_prob_pct": 0
+        },
+        "error": null
+      }
+    ],
+    "assistant": "北京今天天气晴朗，气温在零下十三度到零下零度之间，体感温度更低，湿度百分之二十六，风速五点八公里每小时，降水概率为零。",
+    "metrics": {
+      "type": "metrics",
+      "tokens": 35,
+      "decode_ms": 270.679,
+      "tok_s": 129.304,
+      "ttfa_ms": 47.4761,
+      "total_ms": 1195.11
+    }
+  },
+  {
+    "question": "火灾逃生时可以坐电梯吗？",
+    "user": "火灾逃生时可以坐电梯吗？",
+    "tool_calls": [],
+    "assistant": "绝对不可以，火灾时电梯会因烟雾和高温而失效，甚至成为逃生通道。请立刻按下紧急按钮，选择最近的楼梯，用湿毛巾捂住口鼻，快速低姿撤离，切勿贪恋财物。",
+    "metrics": {
+      "type": "metrics",
+      "tokens": 46,
+      "decode_ms": 349.242,
+      "tok_s": 131.714,
+      "ttfa_ms": 55.5559,
+      "total_ms": 1810.1
+    }
+  }
+]

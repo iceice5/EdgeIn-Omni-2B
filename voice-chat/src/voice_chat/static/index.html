@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EdgeIn Voice Chat</title>
+<style>
+  :root { --card:#111c34; --line:#24314d; --fg:#e5edf8; --muted:#8ea0bd; --accent:#38bdf8; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:linear-gradient(160deg,#0b1222,#0f1b33 55%,#0b1222); color:var(--fg); font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; height:100vh; overflow:hidden; }
+  .wrap { width:100%; max-width:none; margin:0; padding:12px 20px 14px; height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+  h1 { margin:0 0 1px; font-size:19px; }
+  .sub { color:var(--muted); margin:0 0 10px; font-size:12px; }
+  .grid { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(340px,.72fr); gap:14px; align-items:stretch; flex:1; min-height:0; }
+  @media (max-width:980px) { body { overflow:auto; height:auto; } .wrap { height:auto; overflow:visible; } .grid { grid-template-columns:1fr; } .col { height:auto; } #chat { height:520px; } #toolLog { height:260px; } }
+  .col { display:flex; flex-direction:column; gap:12px; min-width:0; height:100%; min-height:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:11px 14px; box-shadow:0 10px 30px rgba(0,0,0,.18); }
+  .chat-card { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .tool-card-wrap { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .instr-card { flex:none; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  input[type=text] { background:#0b1428; color:var(--fg); border:1px solid var(--line); border-radius:9px; padding:10px 12px; font-size:14px; }
+  #textIn { flex:1; min-width:180px; }
+  textarea { width:100%; background:#0b1428; color:var(--fg); border:1px solid var(--line); border-radius:9px; padding:8px 10px; font:12.5px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; resize:vertical; min-height:92px; max-height:160px; }
+  button { background:var(--accent); color:#04121f; border:0; border-radius:9px; padding:10px 15px; font-weight:700; cursor:pointer; }
+  button.sec { background:#1c2b47; color:var(--fg); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; background:#1b2942; color:var(--muted); font-size:12px; }
+  .pill.ok { background:rgba(34,197,94,.16); color:#86efac; }
+  .pill.err { background:rgba(239,68,68,.16); color:#fca5a5; }
+  .side-title { font-size:12px; color:var(--muted); margin:0 0 8px; text-transform:uppercase; letter-spacing:.05em; }
+  #chat { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:9px; padding:4px 2px 8px; scrollbar-width:thin; scrollbar-color:#334155 transparent; }
+  #chat::-webkit-scrollbar { width:8px; }
+  #chat::-webkit-scrollbar-thumb { background:#334155; border-radius:999px; }
+  .msg { padding:11px 14px; border-radius:13px; border:1px solid var(--line); max-width:88%; white-space:pre-wrap; line-height:1.55; }
+  .msg .meta { font-size:11px; color:var(--muted); margin-bottom:3px; }
+  .msg.user { align-self:flex-end; background:rgba(16,185,129,.14); border-color:rgba(16,185,129,.38); }
+  .msg.assistant { align-self:flex-start; background:rgba(56,189,248,.11); border-color:rgba(56,189,248,.34); }
+  .msg.system { align-self:center; background:rgba(255,255,255,.04); color:var(--muted); font-size:12px; max-width:100%; }
+  #voiceState { font-size:12px; color:var(--muted); }
+
+  /* Full-duplex voice interaction stage (llama-voice.cpp Duplex Talk style) */
+  .voice-stage { padding:9px 12px; flex:none; }
+  .dx-track { display:flex; align-items:center; gap:12px; background:rgba(255,255,255,.03); border:1px solid var(--line); border-radius:12px; padding:5px 11px; margin-bottom:6px; }
+  .dx-orb { width:36px; height:36px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:800; color:#fff; box-shadow:0 0 18px rgba(0,0,0,.35); transition:transform .08s linear, box-shadow .08s linear; }
+  .dx-orb.you { background:radial-gradient(circle at 35% 30%,#6ee7b7,#059669); }
+  .dx-orb.ai { background:radial-gradient(circle at 35% 30%,#fdba74,#ea580c); }
+  .dx-cv { flex:1; min-width:0; width:100%; height:42px; display:block; border-radius:8px; background:rgba(0,0,0,.22); }
+  .dx-bars { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-top:6px; }
+  .dx-bar { background:rgba(255,255,255,.03); border:1px solid var(--line); border-radius:8px; padding:4px 7px; font-size:11px; }
+  .dx-bar-track { height:5px; background:rgba(255,255,255,.08); border-radius:4px; overflow:hidden; margin-top:3px; }
+  .dx-bar-fill { height:100%; width:0%; background:var(--accent); transition:width .12s; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>EdgeIn Voice Chat</h1>
+  <p class="sub">实时语音对话</p>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <div class="row" style="margin-bottom:12px">
+          <span id="status" class="pill">未连接</span>
+          <span id="voiceState"></span>
+        </div>
+        <div class="row">
+          <button id="btnCall" disabled>开始对话</button>
+          <button id="btnStop" class="sec">停止说话 / 打断</button>
+          <input id="textIn" type="text" placeholder="或输入文字…">
+          <button id="btnSend" class="sec">发送</button>
+        </div>
+      </div>
+
+      <div class="card voice-stage">
+        <div class="dx-track">
+          <div class="dx-orb you">你</div>
+          <canvas id="cvYou" class="dx-cv"></canvas>
+        </div>
+        <div class="dx-track">
+          <div class="dx-orb ai" id="aiOrb">天小天</div>
+          <canvas id="cvAi" class="dx-cv"></canvas>
+        </div>
+        <div class="row" style="margin-top:4px;gap:8px;align-items:center">
+          <span class="pill" id="stageStatus">等待开始</span>
+          <span class="pill" id="tickPill">Tick: -- ms</span>
+          <span class="pill" id="decPill">Decision: --</span>
+          <span class="pill" id="tokenPill">Token: -- tok/s</span>
+          <span class="pill" id="latencyPill">TTFA: -- ms</span>
+        </div>
+        <div class="dx-bars" id="dxBars">
+          <div class="dx-bar"><div>静音 Silence <b id="p0">0%</b></div><div class="dx-bar-track"><div class="dx-bar-fill" id="f0"></div></div></div>
+          <div class="dx-bar"><div>说话 Speaking <b id="p1">0%</b></div><div class="dx-bar-track"><div class="dx-bar-fill" id="f1" style="background:#10b981"></div></div></div>
+          <div class="dx-bar"><div>话轮结束 End of Turn <b id="p2">0%</b></div><div class="dx-bar-track"><div class="dx-bar-fill" id="f2" style="background:#38bdf8"></div></div></div>
+          <div class="dx-bar"><div>附和 Backchannel <b id="p3">0%</b></div><div class="dx-bar-track"><div class="dx-bar-fill" id="f3" style="background:#a78bfa"></div></div></div>
+          <div class="dx-bar"><div>打断 Interrupt <b id="p4">0%</b></div><div class="dx-bar-track"><div class="dx-bar-fill" id="f4" style="background:#f97316"></div></div></div>
+          <div class="dx-bar"><div>噪声/回声 Noise <b id="p5">0%</b></div><div class="dx-bar-track"><div class="dx-bar-fill" id="f5" style="background:#64748b"></div></div></div>
+        </div>
+      </div>
+
+      <div class="card chat-card">
+        <div class="side-title">对话</div>
+        <div id="chat"></div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card instr-card">
+        <div class="side-title">Instructions</div>
+        <textarea id="instructions" rows="4" placeholder="系统提示词 / 角色设定"></textarea>
+        <div class="row" style="margin-top:10px;justify-content:flex-end">
+          <button id="btnApplyInstr" class="sec">应用</button>
+        </div>
+      </div>
+      <div class="card tool-card-wrap">
+        <div class="side-title">Function Calling 日志</div>
+        <div id="toolLog"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script type="module" src="/static/app.js?v=20261227h"></script>
+</body>
+</html>
